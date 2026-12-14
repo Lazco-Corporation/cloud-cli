@@ -25,10 +25,6 @@ const SPEND_TOOLS: ReadonlyArray<[string, string]> = [
   ["compute_upgrade_server", "compute_quote_upgrade_server"],
   ["labs_pages_buyout_site", "labs_pages_quote_buyout_site"],
   ["labs_pages_create_pack", "labs_pages_quote_create_pack"],
-  [
-    "network_resources_pay_from_balance_renewal",
-    "network_resources_quote_pay_from_balance_renewal",
-  ],
   ["t4_pay_balance", "t4_quote_pay_balance"],
 ];
 const READ_TOOLS = ["billing_get_quote", "tasks_get"];

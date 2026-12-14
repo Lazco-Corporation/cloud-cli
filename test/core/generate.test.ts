@@ -314,7 +314,6 @@ describe("spend operations and their quotes", () => {
       "compute.servers.upgrade",
       "labs.pages.packs.create",
       "labs.pages.sites.buyout",
-      "networkResources.renewal.payFromBalance",
       "t4.balance.pay",
     ]);
     for (const spend of spends) {
@@ -324,7 +323,7 @@ describe("spend operations and their quotes", () => {
       expect(spend.isQuote).toBe(false);
     }
     const quotes = operations.filter((operation) => operation.isQuote);
-    expect(quotes).toHaveLength(12);
+    expect(quotes).toHaveLength(11);
     expect(byCommand(operations, "billing quotes get").isQuote).toBe(false);
   });
 
