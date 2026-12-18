@@ -7,7 +7,6 @@ The tag starts `.github/workflows/release-npm.yml`, which publishes `@lazco/cli`
 
 The version follows semver for the shell only: the global flags, the output and error shapes, the `CLI_` codes, and the config file format.
 A new API operation changes no version, because the commands come from the spec at run time.
-`package.json` starts at `0.0.0`, and the first release is `minor`, which is `0.1.0`.
 While the version is 0.x, `lazco mcp install` writes the package unpinned. From 1.0 on, it pins the major version.
 
 ## Cut a release
@@ -34,7 +33,7 @@ Never edit the version in `package.json` by hand.
 | `release` | Reads the notes from `CHANGELOG.md`, runs the checks, builds the npm package and the five binaries, reads `NPM_TOKEN` from Infisical `lazco-cloud-cli` `prod` `/ci`, publishes with `ci-actions/npm-publish@v1` with provenance, and creates the GitHub release with the archives and `SHA256SUMS`. A rerun of a tag that npm already has still creates the release, and replaces a draft that a cancelled run left. A published release is never changed |
 
 A version with a `-` goes to the `next` dist-tag and is marked a prerelease. Every other version goes to `latest`.
-Every job runs on `ubuntu-latest`.
+Every job runs on `ubuntu-24.04`.
 No secret lives in GitHub: the job reads Infisical through OIDC with the identity of `vars.INFISICAL_CI_IDENTITY_ID`.
 
 ## Rehearse a release
