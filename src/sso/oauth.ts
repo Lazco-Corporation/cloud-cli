@@ -39,11 +39,15 @@ export type Provider = {
  * Reads the discovery document of the API in use, `<api url>/oidc/openid-configuration`,
  * so `--api-url` also picks the provider.
  */
-export async function readProvider(apiClient: ApiClient): Promise<Provider> {
+export async function readProvider(
+  apiClient: ApiClient,
+  options: { timeoutMs?: number } = {},
+): Promise<Provider> {
   const response = await apiClient.call({
     method: "GET",
     path: "/oidc/openid-configuration",
     authenticate: false,
+    timeoutMs: options.timeoutMs,
   });
   const parsed = discoverySchema.safeParse(requireJson(response));
   if (!parsed.success) {

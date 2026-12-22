@@ -166,13 +166,14 @@ Otherwise it reads the provider's discovery document, reads the stored record on
 So two processes of one profile make one refresh between them, which `test/credentials/lock.test.ts` checks, and `test/keychain/lock-proof.mjs` checks in the npm package on Node 22 and in each compiled binary.
 A lock left by a process that died goes stale after 10 seconds.
 So does the lock of a process that slept with the laptop, and then two processes can refresh at once.
-That is why the record is read again just before the post, and again after the answer: when another process stored a pair in the meantime, that pair is used, and is never written over with an older one.
+That is why the record is read again right before every post, and compared again before the write: when another process stored a pair in the meantime, that pair is used and stays.
+A sleep of more than 30 seconds in the few milliseconds between such a read and its post, or between the read and the write of a keychain entry, can still end the sign-in.
 
-One try of a refresh waits 10 seconds, and a refresh that got no answer is sent once more.
+One try of the discovery or of a refresh waits 10 seconds, and a refresh that got no answer is sent once more.
 The provider answers the same pair again for 30 seconds after a rotation.
 After that it gives a new pair as long as the lost one was never used, so a pair that never arrived or could not be stored does not end the sign-in.
 
-- `invalid_grant` means the sign-in has ended: the stored credential and the profile are deleted, and the error is `CLI_NOT_LOGGED_IN` with the command to sign in again.
+- `invalid_grant` means the sign-in has ended: the stored credential and the profile are deleted, unless the profile was signed in again in the meantime, and the error is `CLI_NOT_LOGGED_IN` with the command to sign in again.
 - A refresh that gets no answer in either try is `CLI_NETWORK` or `CLI_TIMEOUT`, and the credential is kept.
 - A profile that another process signed out or signed in again in the meantime is `CLI_NOT_LOGGED_IN`. A running `lazco mcp` never moves to another sign-in by itself.
 

@@ -168,6 +168,41 @@ describe("another process that refreshed while this one slept", () => {
     expect(await storedRecord()).toEqual(other);
   });
 
+  test("between two tries: its pair is used, and the old token is not sent again", async () => {
+    // The provider ends the sign-in of any rotated token that comes back.
+    provider.graceMs = 0;
+    const record = provider.record({ lifetimeSeconds: 30 });
+    const other = newer(record);
+    await provider.seedFileProfile(configPath, "default", record);
+    const credential = credentialOf(record, {
+      fetch: fetchWith("/oidc/token", async (send) => {
+        await send();
+        await provider.seedFileProfile(configPath, "default", other);
+        throw new TypeError("socket closed");
+      }),
+    });
+    expect(await credential.bearer()).toBe(other.accessToken);
+    expect(refreshes()).toHaveLength(1);
+    expect(provider.families[0]?.revoked).toBe(false);
+    expect(await storedRecord()).toEqual(other);
+  });
+
+  test("a new sign-in stays when the old one turns out to have ended", async () => {
+    const record = provider.record({ lifetimeSeconds: 30 });
+    (provider.families[0] as { revoked: boolean }).revoked = true;
+    const signedInAgain = provider.record({});
+    await provider.seedFileProfile(configPath, "default", record);
+    const credential = credentialOf(record, {
+      fetch: fetchWith("/oidc/token", async (send) => {
+        const answer = await send();
+        await provider.seedFileProfile(configPath, "default", signedInAgain);
+        return answer;
+      }),
+    });
+    await expect(credential.bearer()).rejects.toThrow("has ended");
+    expect(await storedRecord()).toEqual(signedInAgain);
+  });
+
   test("during the refresh: its pair is used and stays in the file store", async () => {
     const record = provider.record({ lifetimeSeconds: 30 });
     const other = newer(record);

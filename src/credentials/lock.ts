@@ -45,8 +45,9 @@ async function withLock<T>(
         realpath: false,
         // A holder that died leaves the lock, which goes stale after 10 seconds without an update.
         stale: 10_000,
-        // A lock that went stale while held is no worse than two refreshes at once, which the
-        // provider answers with one pair, so it does not end the process.
+        // A lock goes stale while held when its process slept, and another process then runs
+        // beside it. `SsoCredential` reads its store again around each refresh for that, so the
+        // process goes on.
         onCompromised: () => undefined,
       });
       break;

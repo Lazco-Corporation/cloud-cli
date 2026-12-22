@@ -28,6 +28,7 @@ The MCP server runs steps 4, 5, 7 and 9 of the same code, so a command and its t
 `src/core/request/client.ts` holds it, for commands and tools alike:
 
 - A request times out after 60 seconds with `CLI_TIMEOUT`, and is never sent again after that.
+  The refresh of an SSO sign-in is the exception, see "Refresh" in `docs/credentials.md`.
 - A GET is tried three times in all after a network error, 502, 503, 504 or 429, about 0.5 then 1 second apart with jitter.
 - A request with `Idempotency-Key` is tried five times in all, with the same key, 1, 2, 4 and 8 seconds apart.
   It is sent again after a network error, a 502, 503 or 504 whose body is not the API error shape, `409 IDEMPOTENCY_KEY_IN_PROGRESS` and a 429, and after no other answer.

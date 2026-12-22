@@ -18,8 +18,16 @@ import { forgetCredential, loadCredential, replaceKeychainRecord } from "./store
 /** An access token that expires within this is refreshed before a request. */
 export const REFRESH_MARGIN_MS = 60_000;
 
-/** How long one try of a refresh waits. Two fit in the provider's 30 seconds and in the lock's. */
+/** How long one try of a refresh, or of the discovery before it, waits. */
 export const REFRESH_TIMEOUT_MS = 10_000;
+/** Tries of a refresh in all. Two time out within the provider's 30 seconds. */
+const REFRESH_ATTEMPTS = 2;
+
+function gotNoAnswer(error: unknown): boolean {
+  return (
+    error instanceof CliError && (error.code === "CLI_NETWORK" || error.code === "CLI_TIMEOUT")
+  );
+}
 
 export type SsoCredentialOptions = {
   profileName: string;
@@ -146,21 +154,45 @@ export class SsoCredential implements Credential {
     if (this.usable(before.record, rejected)) {
       return before.record;
     }
-    const provider = await readProvider(this.options.client(this.options.apiUrl));
-    // A process that slept past the lock's 10 seconds runs beside the one that took it. Presenting
-    // a refresh token the other one already replaced ends the sign-in, so read the store again now.
-    const stored = await this.readStored();
-    this.remember(stored.record);
-    if (this.usable(stored.record, rejected)) {
-      return stored.record;
+    const timeoutMs = this.options.refreshTimeoutMs ?? REFRESH_TIMEOUT_MS;
+    const provider = await readProvider(this.options.client(this.options.apiUrl), { timeoutMs });
+    let stored: Stored;
+    let answer: OAuthAnswer;
+    for (let attempt = 1; ; attempt += 1) {
+      // A process that slept past the lock's 10 seconds runs beside the one that took it.
+      // Presenting a refresh token the other one already replaced ends the sign-in, so read the
+      // store again right before every try.
+      stored = await this.readStored();
+      this.remember(stored.record);
+      if (this.usable(stored.record, rejected)) {
+        return stored.record;
+      }
+      if (provider.issuer !== stored.record.issuer) {
+        throw new CliError(
+          "CLI_BAD_RESPONSE",
+          `The API now names the issuer ${provider.issuer}, not ${stored.record.issuer} of this sign-in`,
+        );
+      }
+      try {
+        answer = await postOAuthForm(
+          this.options.client,
+          provider.tokenEndpoint,
+          {
+            grant_type: "refresh_token",
+            refresh_token: stored.record.refreshToken,
+            client_id: CLI_CLIENT_ID,
+          },
+          { timeoutMs },
+        );
+        break;
+      } catch (error) {
+        // The provider may have rotated the token already, and answers a repeat within 30
+        // seconds with the same pair.
+        if (attempt === REFRESH_ATTEMPTS || !gotNoAnswer(error)) {
+          throw error;
+        }
+      }
     }
-    if (provider.issuer !== stored.record.issuer) {
-      throw new CliError(
-        "CLI_BAD_RESPONSE",
-        `The API now names the issuer ${provider.issuer}, not ${stored.record.issuer} of this sign-in`,
-      );
-    }
-    const answer = await this.postRefresh(provider.tokenEndpoint, stored.record.refreshToken);
     if (!answer.ok) {
       if (answer.error === "invalid_grant") {
         const leftover = await this.forget(stored.profile);
@@ -185,67 +217,50 @@ export class SsoCredential implements Credential {
       accessTokenExpiresAt: this.clock.now() + tokens.expiresInSeconds * 1000,
     };
     this.remember(record);
-    // The same sleep can come while the answer is on its way. The pair another process stored in
-    // the meantime is the newer one, and writing this one over it would end the sign-in later.
-    const latest = await this.readStored();
-    if (latest.record.refreshToken !== stored.record.refreshToken) {
-      this.remember(latest.record);
-      return latest.record;
-    }
-    await this.store(stored.profile, record);
-    return record;
-  }
-
-  /**
-   * Sends the refresh, and once more when no answer came. The provider may have rotated the token
-   * already, and answers the same pair again within 30 seconds, which two tries fit in.
-   */
-  private async postRefresh(tokenEndpoint: string, refreshToken: string): Promise<OAuthAnswer> {
-    const post = () =>
-      postOAuthForm(
-        this.options.client,
-        tokenEndpoint,
-        { grant_type: "refresh_token", refresh_token: refreshToken, client_id: CLI_CLIENT_ID },
-        { timeoutMs: this.options.refreshTimeoutMs ?? REFRESH_TIMEOUT_MS },
-      );
-    try {
-      return await post();
-    } catch (error) {
-      if (
-        error instanceof CliError &&
-        (error.code === "CLI_NETWORK" || error.code === "CLI_TIMEOUT")
-      ) {
-        return await post();
-      }
-      throw error;
-    }
+    return await this.store(stored, record);
   }
 
   /**
    * Stores the new pair before the lock is released, so the next process
-   * reads it. When it cannot be stored, the pair is dropped unused, so the
+   * reads it, and returns the pair to use. That is the stored one when another
+   * process replaced the pair `presented` while this one waited for its
+   * answer: writing an older pair over a newer one would end the sign-in at
+   * the next refresh. A pair that cannot be stored is dropped unused, so the
    * provider still takes the old refresh token.
    */
-  private async store(profile: Profile, record: SsoRecord): Promise<void> {
+  private async store(presented: Stored, record: SsoRecord): Promise<SsoRecord> {
     const { profileName, configPath, keychain } = this.options;
+    const { credential } = presented.profile;
+    const replaced = (current: SsoRecord) => current.refreshToken !== presented.record.refreshToken;
+    let kept = record;
     try {
-      if (profile.credential.store === "keychain") {
-        await replaceKeychainRecord(keychain, profileName, profile.credential.account, record);
-        return;
-      }
-      await updateConfig(configPath, (config) => {
-        const current = profileOf(config, profileName);
-        if (
-          current?.credential.store !== "file" ||
-          current.credential.sso?.signInId !== record.signInId
-        ) {
-          throw new CliError(
-            "CLI_INTERNAL",
-            `Profile ${profileName} changed while its sign-in was refreshed`,
-          );
+      if (credential.store === "keychain") {
+        const current = (await this.readStored()).record;
+        if (replaced(current)) {
+          kept = current;
+        } else {
+          await replaceKeychainRecord(keychain, profileName, credential.account, record);
         }
-        current.credential = { store: "file", sso: record };
-      });
+      } else {
+        // Compared under the config lock, which this process may have waited for.
+        await updateConfig(configPath, (config) => {
+          const current = profileOf(config, profileName);
+          if (
+            current?.credential.store !== "file" ||
+            current.credential.sso?.signInId !== record.signInId
+          ) {
+            throw new CliError(
+              "CLI_INTERNAL",
+              `Profile ${profileName} changed while its sign-in was refreshed`,
+            );
+          }
+          if (replaced(current.credential.sso)) {
+            kept = current.credential.sso;
+          } else {
+            current.credential = { store: "file", sso: record };
+          }
+        });
+      }
     } catch (error) {
       const failure =
         error instanceof CliError
@@ -253,15 +268,18 @@ export class SsoCredential implements Credential {
           : new CliError("CLI_INTERNAL", error instanceof Error ? error.message : String(error));
       throw new CliError(
         failure.code,
-        `${failure.message}. Sign in again with lazco auth login --sso --profile ${profileName}`,
+        `${failure.message}. Run the command again, and if it fails too, sign in again with lazco auth login --sso --profile ${profileName}`,
         failure.details,
       );
     }
+    this.remember(kept);
+    return kept;
   }
 
   /**
    * Deletes the stored credential and the profile of an ended sign-in. Returns
    * the keychain account that could not be deleted, if any, for the error to name.
+   * A profile that was signed in again in the meantime stays.
    */
   private async forget(profile: Profile): Promise<string | undefined> {
     const { profileName, configPath, keychain } = this.options;
@@ -271,6 +289,15 @@ export class SsoCredential implements Credential {
       () => (profile.credential.store === "keychain" ? profile.credential.account : undefined),
     );
     await updateConfig(configPath, (config) => {
+      const current = profileOf(config, profileName)?.credential;
+      const same =
+        current?.store === "keychain"
+          ? profile.credential.store === "keychain" &&
+            current.account === profile.credential.account
+          : current?.sso?.signInId === this.record.signInId;
+      if (!same) {
+        return;
+      }
       delete config.profiles[profileName];
       if (config.currentProfile === profileName) {
         delete config.currentProfile;
