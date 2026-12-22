@@ -3,7 +3,7 @@
 All releases of `@lazco/cli` are in this file.
 The newest release is at the top.
 
-## [Unreleased]
+## [0.3.3]
 
 ### Fixed
 
