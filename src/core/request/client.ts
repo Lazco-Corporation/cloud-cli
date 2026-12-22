@@ -29,6 +29,8 @@ export type ApiRequest = {
   form?: Record<string, string>;
   /** `false` sends no credential, as for `GET /spec`. */
   authenticate?: boolean;
+  /** How long to wait for the answer, instead of the client's own limit. */
+  timeoutMs?: number;
 };
 
 export type ApiResponse = {
@@ -244,10 +246,11 @@ export class ApiClient {
     }
     const controller = new AbortController();
     let timedOut = false;
+    const timeoutMs = request.timeoutMs ?? this.timeoutMs;
     const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
-    }, this.timeoutMs);
+    }, timeoutMs);
     const url = this.url(request);
     try {
       const response = await this.fetchImplementation(url, {
@@ -270,7 +273,7 @@ export class ApiClient {
       };
     } catch (error) {
       if (timedOut) {
-        throw new CliError("CLI_TIMEOUT", `No answer within ${this.timeoutMs / 1000} seconds`, {
+        throw new CliError("CLI_TIMEOUT", `No answer within ${timeoutMs / 1000} seconds`, {
           method: request.method.toUpperCase(),
           url,
         });

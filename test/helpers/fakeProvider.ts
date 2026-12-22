@@ -76,7 +76,10 @@ export class FakeProvider {
   readonly authorizeUrls: URL[] = [];
   readonly revoked: string[] = [];
   private readonly accessTokens = new Map<string, IssuedToken>();
-  private readonly refreshTokens = new Map<string, { family: Family; rotated: boolean }>();
+  private readonly refreshTokens = new Map<
+    string,
+    { family: Family; rotated: boolean; answer?: unknown }
+  >();
   private readonly codes = new Map<string, PendingCode>();
   private deviceRequest: { scope: "read" | "read_write"; hint: string | undefined } | undefined;
 
@@ -343,6 +346,10 @@ export class FakeProvider {
           await Bun.sleep(this.refreshDelayMs);
         }
         const refresh = this.refreshTokens.get(form.refresh_token as string);
+        // The provider's grace: the same pair again, for 30 seconds that no test outlives.
+        if (refresh?.answer !== undefined && !refresh.family.revoked) {
+          return json(200, refresh.answer);
+        }
         if (!refresh || refresh.rotated || refresh.family.revoked) {
           if (refresh) {
             refresh.family.revoked = true;
@@ -350,7 +357,9 @@ export class FakeProvider {
           return oauthError("invalid_grant");
         }
         refresh.rotated = true;
-        return this.tokenAnswer(refresh.family, false);
+        const answer = this.tokenAnswer(refresh.family, false);
+        refresh.answer = await answer.clone().json();
+        return answer;
       }
       default:
         return oauthError("unsupported_grant_type");

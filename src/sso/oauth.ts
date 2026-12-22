@@ -78,12 +78,14 @@ export async function postOAuthForm(
   client: (url: string) => ApiClient,
   url: string,
   form: Record<string, string>,
+  options: { timeoutMs?: number } = {},
 ): Promise<OAuthAnswer> {
   const response = await client(url).send({
     method: "POST",
     path: "",
     form,
     authenticate: false,
+    timeoutMs: options.timeoutMs,
   });
   if (response.status >= 200 && response.status < 300) {
     return { ok: true, body: requireJson(response) };
