@@ -80,7 +80,7 @@ export class FakeProvider {
   private readonly accessTokens = new Map<string, IssuedToken>();
   private readonly refreshTokens = new Map<
     string,
-    { family: Family; rotated: boolean; rotatedAt?: number; answer?: unknown }
+    { family: Family; rotated: boolean; rotatedAt?: number; answer?: Promise<unknown> }
   >();
   private readonly codes = new Map<string, PendingCode>();
   private deviceRequest: { scope: "read" | "read_write"; hint: string | undefined } | undefined;
@@ -353,7 +353,7 @@ export class FakeProvider {
           !refresh.family.revoked &&
           Date.now() - refresh.rotatedAt < this.graceMs
         ) {
-          return json(200, refresh.answer);
+          return json(200, await refresh.answer);
         }
         if (!refresh || refresh.rotated || refresh.family.revoked) {
           if (refresh) {
@@ -364,7 +364,7 @@ export class FakeProvider {
         refresh.rotated = true;
         refresh.rotatedAt = Date.now();
         const answer = this.tokenAnswer(refresh.family, false);
-        refresh.answer = await answer.clone().json();
+        refresh.answer = answer.clone().json();
         return answer;
       }
       default:
