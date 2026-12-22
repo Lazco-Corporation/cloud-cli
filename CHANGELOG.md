@@ -3,6 +3,16 @@
 All releases of `@lazco/cli` are in this file.
 The newest release is at the top.
 
+## [0.3.3]
+
+### Fixed
+
+- An SSO sign-in survives two `lazco` processes that wake from sleep together and both refresh it.
+  A process uses the pair another one stored in the meantime, instead of writing an older pair over it.
+  A sleep that starts in the few milliseconds between its last check and its request or keychain write can still end the sign-in.
+- A process that finds its SSO sign-in ended no longer deletes a profile that was signed in again in the meantime.
+- A refresh of an SSO sign-in that gets no answer is sent once more, and waits 10 seconds for each try instead of 60.
+
 ## [0.3.2]
 
 ### Fixed

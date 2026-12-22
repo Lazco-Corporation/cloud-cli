@@ -66,6 +66,8 @@ export class FakeProvider {
   accessLifetimeSeconds = 3600;
   /** How long a refresh answer waits, so two processes overlap. */
   refreshDelayMs = 0;
+  /** How long a rotated refresh token gets the same pair again. After that it ends the sign-in. */
+  graceMs = 30_000;
   /** `whoami` answers 403 to every token, as for a member removed after the consent. */
   refuseWhoami = false;
   /** Answers of `whoami` for these access tokens are 401, as after a revocation the CLI has not seen. */
@@ -76,7 +78,10 @@ export class FakeProvider {
   readonly authorizeUrls: URL[] = [];
   readonly revoked: string[] = [];
   private readonly accessTokens = new Map<string, IssuedToken>();
-  private readonly refreshTokens = new Map<string, { family: Family; rotated: boolean }>();
+  private readonly refreshTokens = new Map<
+    string,
+    { family: Family; rotated: boolean; rotatedAt?: number; answer?: Promise<unknown> }
+  >();
   private readonly codes = new Map<string, PendingCode>();
   private deviceRequest: { scope: "read" | "read_write"; hint: string | undefined } | undefined;
 
@@ -343,6 +348,13 @@ export class FakeProvider {
           await Bun.sleep(this.refreshDelayMs);
         }
         const refresh = this.refreshTokens.get(form.refresh_token as string);
+        if (
+          refresh?.rotatedAt !== undefined &&
+          !refresh.family.revoked &&
+          Date.now() - refresh.rotatedAt < this.graceMs
+        ) {
+          return json(200, await refresh.answer);
+        }
         if (!refresh || refresh.rotated || refresh.family.revoked) {
           if (refresh) {
             refresh.family.revoked = true;
@@ -350,7 +362,10 @@ export class FakeProvider {
           return oauthError("invalid_grant");
         }
         refresh.rotated = true;
-        return this.tokenAnswer(refresh.family, false);
+        refresh.rotatedAt = Date.now();
+        const answer = this.tokenAnswer(refresh.family, false);
+        refresh.answer = answer.clone().json();
+        return answer;
       }
       default:
         return oauthError("unsupported_grant_type");
