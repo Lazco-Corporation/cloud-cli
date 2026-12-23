@@ -66,6 +66,7 @@ To check it, run `codesign --verify -R='anchor apple generic and certificate lea
 When GitHub limits the API rate of your network, the installer fails.
 Set `GH_TOKEN` to a GitHub token and run it again.
 
+On a Linux that uses musl, such as Alpine, use npm, because the binary needs glibc.
 On Windows, use npm, or download the zip from a [release](https://github.com/Lazco-Corporation/cloud-cli/releases).
 Each release has archives for darwin-arm64, darwin-x64, linux-x64, linux-arm64 and windows-x64.
 

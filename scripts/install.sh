@@ -186,6 +186,14 @@ detect_platform() {
          "{\"arch\":$(json_str "$raw_arch")}" ;;
   esac
 
+  # The Linux binaries need glibc. On musl they do not start, and the shell only
+  # says "not found".
+  if [[ "$os" == linux ]] && (ldd --version 2>&1 || true) | grep -qi musl; then
+    emit_error "CLI_INVALID_INPUT" \
+      "The Linux binary needs glibc, and this system uses musl, as Alpine does. Use the npm package on Node.js 22 or later: npm install --global @lazco/cli" \
+      "{\"platform\":\"$os-$arch\",\"libc\":\"musl\"}"
+  fi
+
   case "$os-$arch" in
     darwin-arm64|darwin-x64|linux-x64|linux-arm64|windows-x64)
       printf '%s' "$os-$arch"

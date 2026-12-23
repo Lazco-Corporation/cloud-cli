@@ -15,6 +15,8 @@ The newest release is at the top.
   The first run after the upgrade from 0.3.3 or older can ask once more for each profile.
   Restart every running `lazco mcp` after that upgrade.
 - `scripts/install.sh` replaces the binary instead of writing into it, so macOS no longer kills an upgraded `lazco` on its first run.
+- `scripts/install.sh` refuses a Linux that uses musl, such as Alpine, and names the npm package.
+  Before, it reported success and left a binary that does not start.
 
 ## [0.3.3]
 
