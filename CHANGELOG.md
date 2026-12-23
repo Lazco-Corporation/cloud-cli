@@ -3,6 +3,19 @@
 All releases of `@lazco/cli` are in this file.
 The newest release is at the top.
 
+## [0.3.4]
+
+### Changed
+
+- The macOS binaries are signed with the Developer ID of Lazco Corporation and notarized by Apple.
+
+### Fixed
+
+- macOS no longer asks for the keychain password again after "Always Allow" when `lazco` is upgraded, or when two versions run at once.
+  The first run after the upgrade from 0.3.3 or older can ask once more for each profile.
+  Restart every running `lazco mcp` after that upgrade.
+- `scripts/install.sh` replaces the binary instead of writing into it, so macOS no longer kills an upgraded `lazco` on its first run.
+
 ## [0.3.3]
 
 ### Fixed

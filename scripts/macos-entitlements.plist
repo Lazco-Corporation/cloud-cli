@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  What the hardened runtime must allow the compiled lazco binary.
+  allow-jit: the JavaScript engine compiles code at run time.
+  disable-library-validation: the binary unpacks the native keychain module of
+  @napi-rs/keyring to a temporary file and loads it, and Lazco did not sign it.
+  Without it every keychain read fails.
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+</dict>
+</plist>

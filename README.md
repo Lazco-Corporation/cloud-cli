@@ -61,6 +61,8 @@ curl -fsSL https://raw.githubusercontent.com/Lazco-Corporation/cloud-cli/main/sc
 
 The installer puts `lazco` in `~/.local/bin`, or in `$LAZCO_INSTALL_DIR`, and checks the archive against `SHA256SUMS`.
 Run it again with `update` or `uninstall` in place of `install`.
+From 0.3.4 on, the macOS binary is signed by Lazco Corporation and notarized by Apple.
+To check it, run `codesign --verify -R='anchor apple generic and certificate leaf[subject.OU] = "BMRNGRW6CG"' ~/.local/bin/lazco`, which prints nothing when the signature is right.
 When GitHub limits the API rate of your network, the installer fails.
 Set `GH_TOKEN` to a GitHub token and run it again.
 

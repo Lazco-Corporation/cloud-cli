@@ -70,7 +70,24 @@ The build fails when the placeholder or a target's native package is missing, so
 Install every target's native package first with `bun install --frozen-lockfile --os='*' --cpu='*'`.
 
 `bun build --compile` leaves the darwin-x64 binary with a signature that no longer matches the file, and macOS then refuses it the keychain.
-So every macOS binary gets an ad-hoc signature, with `rcodesign` on Linux (`scripts/install-rcodesign.sh`) or `codesign` on macOS.
+So `scripts/build-binaries.sh` signs every macOS binary again.
+
+A release is signed with the Developer ID Application certificate of Lazco Corporation, team `BMRNGRW6CG`, under the identifier `tw.lazco.cli`, with the hardened runtime, and Apple notarizes it.
+Any other build gets an ad-hoc signature, with `rcodesign` on Linux (`scripts/install-rcodesign.sh`) or `codesign` on macOS.
+
+The signature decides how long "Always Allow" lasts.
+macOS keeps a list of who may read a keychain entry, the partition list, and every write of the entry resets it to the program that wrote.
+A Developer ID program stands in it as its team, so every signed version of `lazco` may read what another one wrote.
+An ad-hoc program stands in it as the hash of that one build.
+So two ad-hoc builds take the entry from each other at every token refresh, and macOS asks for the password again, whatever the user chose before.
+
+- An entry that an ad-hoc build wrote, 0.3.3 or older, asks once more after the upgrade to a signed version.
+  Restart every running `lazco mcp` first, because an old process that refreshes takes the entry back.
+- The npm package runs inside `node`, so macOS sees the signature of `node`, not one of Lazco.
+  A `node` with an ad-hoc signature, as some package managers build it, asks again after each `node` upgrade.
+  A profile that both the npm package and the binary use asks again after each switch. Give each its own profile.
+
+`scripts/macos-entitlements.plist` holds what the hardened runtime must allow, and says why.
 
 `.github/workflows/keychain.yml` proves the keychain and the refresh lock of the binary and of the npm package on all five targets, on every push to a branch that changes a file under its `paths`, and on every tag.
 

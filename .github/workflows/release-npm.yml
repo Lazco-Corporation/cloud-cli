@@ -11,7 +11,12 @@
 #
 # `workflow_dispatch` is a dry run of the whole release, never a publish: the
 # checks, the build, the binaries kept as workflow artifacts, `npm whoami`
-# with the publish token, and npm-publish with `dry-run`.
+# with the publish token, and npm-publish with `dry-run`. It signs and
+# notarizes the macOS binaries like a release does.
+#
+# Three jobs in a row, so nothing is published before macOS accepts the
+# binaries: `build` signs and notarizes them, `verify-macos` checks them on
+# Apple's own tools and runs them, and `publish` releases those same files.
 #
 # ── SHARED ACTIONS (ci-actions) ────────────────────────────────────────────
 # require-tag-on-main, infisical-fetch and npm-publish come from
@@ -20,12 +25,15 @@
 # ── CONFIG SOURCED FROM INFISICAL ──────────────────────────────────────────
 #   Project: lazco-cloud-cli   Path: /ci   Env-slug: prod
 #   NPM_TOKEN   npm automation token with publish rights on @lazco
+#   Project: lazco-cloud-cli   Path: /macos-signing   Env-slug: prod
+#   MACOS_SIGNING_PEM_BASE64   base64 of the Developer ID Application certificate and its private key, as PEM
+#   MACOS_NOTARY_KEY_BASE64    base64 of the App Store Connect API key, as the JSON of rcodesign
 #
 # The only GitHub-native config is the OIDC bootstrap:
 #   vars.INFISICAL_CI_IDENTITY_ID   Infisical machine-identity id
 #
 # Every job runs on a GitHub-hosted runner: a publish and a cross-compile of
-# five small binaries need no heavy runner.
+# five small binaries need no heavy runner. Only `verify-macos` needs macOS.
 name: release-npm
 
 on:
@@ -68,14 +76,17 @@ jobs:
           ref-name: ${{ github.ref_name }}
           token: ${{ github.token }}
 
-  release:
-    name: Build and publish
+  build:
+    name: Build, sign and notarize
     needs: guard
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
-      contents: write # the GitHub release
-      id-token: write # npm provenance and Infisical OIDC
+      contents: read
+      id-token: write # Infisical OIDC
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      dist-tag: ${{ steps.version.outputs.dist-tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -106,12 +117,12 @@ jobs:
             echo "dist-tag=$dist_tag"
           } >> "$GITHUB_OUTPUT"
 
-      # Read the notes before the publish, so a missing CHANGELOG.md section stops the release early.
-      - name: Read the release notes from CHANGELOG.md
+      # Checked before the build, so a missing CHANGELOG.md section stops the release early.
+      - name: Check the release notes in CHANGELOG.md
         if: github.event_name == 'push'
         env:
           VERSION: ${{ steps.version.outputs.version }}
-        run: scripts/changelog-notes.sh "$VERSION" > "$RUNNER_TEMP/release-notes.md"
+        run: scripts/changelog-notes.sh "$VERSION" > /dev/null
 
       # Every target's native keychain package, so each binary embeds its own.
       - run: bun install --frozen-lockfile --os='*' --cpu='*'
@@ -126,12 +137,126 @@ jobs:
         run: |
           bash scripts/install-rcodesign.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Build the five binaries
+      - uses: Lazco-Corporation/ci-actions/infisical-fetch@v1
+        with:
+          project-slug: lazco-cloud-cli
+          env-slug: prod
+          secret-path: /macos-signing
+          identity-id: ${{ vars.INFISICAL_CI_IDENTITY_ID }}
+          required-keys: MACOS_SIGNING_PEM_BASE64,MACOS_NOTARY_KEY_BASE64
+      - name: Build the five binaries, and sign and notarize the macOS ones
         env:
           VERSION: ${{ steps.version.outputs.version }}
-        run: bun run build:binaries
+          REQUIRE_MACOS_SIGNING: "true"
+        run: |
+          set -euo pipefail
+          keys="$(mktemp -d)"
+          trap 'rm -rf "$keys"' EXIT
+          base64 --decode <<< "$MACOS_SIGNING_PEM_BASE64" > "$keys/signing.pem"
+          base64 --decode <<< "$MACOS_NOTARY_KEY_BASE64" > "$keys/notary.json"
+          export MACOS_SIGNING_PEM_FILE="$keys/signing.pem" MACOS_NOTARY_KEY_FILE="$keys/notary.json"
+          unset MACOS_SIGNING_PEM_BASE64 MACOS_NOTARY_KEY_BASE64
+          bun run build:binaries
       - name: Start the linux-x64 binary once
         run: build/binaries/linux-x64/lazco --version
+
+      - name: Keep the files to publish
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: |
+            dist
+            build/binaries/*.tar.gz
+            build/binaries/*.zip
+            build/binaries/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+      - name: Keep the proof copies for the macOS job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: upgrade-proof
+          path: build/binaries/upgrade-proof
+          if-no-files-found: error
+          retention-days: 3
+
+  verify-macos:
+    name: Verify on macOS (${{ matrix.target }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: darwin-arm64
+          - runner: macos-15-intel
+            target: darwin-x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: release-files
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: upgrade-proof
+          path: upgrade-proof
+      # The binary comes out of the archive that users download.
+      - name: Check the signature and the notarization
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          (cd release-files/build/binaries && shasum -a 256 --ignore-missing -c SHA256SUMS)
+          mkdir -p released
+          tar -xzf "release-files/build/binaries/lazco-v$VERSION-$TARGET.tar.gz" -C released
+          chmod +x released/lazco "upgrade-proof/$TARGET/lazco"
+          team='anchor apple generic and identifier "tw.lazco.cli" and certificate leaf[subject.OU] = "BMRNGRW6CG"'
+          for binary in released/lazco "upgrade-proof/$TARGET/lazco"; do
+            codesign --display --verbose=4 "$binary"
+            codesign --verify --strict --verbose -R="$team" "$binary"
+          done
+          codesign --verify --strict --check-notarization -R="notarized" --verbose released/lazco
+          released/lazco --version
+      - name: Prove the keychain, the refresh lock and an upgrade
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          failed=0
+          PROOF_PROFILE="release-keychain" node test/keychain/proof.mjs released/lazco || failed=1
+          PROOF_PROFILE="release-lock" node test/keychain/lock-proof.mjs released/lazco || failed=1
+          PROOF_PROFILE="release-upgrade" PROOF_UPGRADED_COMMAND="$PWD/upgrade-proof/$TARGET/lazco" \
+            node test/keychain/lock-proof.mjs released/lazco || failed=1
+          exit "$failed"
+
+  publish:
+    name: Publish
+    needs: [build, verify-macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # the GitHub release
+      id-token: write # npm provenance and Infisical OIDC
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Take the files that the macOS job checked
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: .
+      - name: Read the release notes from CHANGELOG.md
+        if: github.event_name == 'push'
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: scripts/changelog-notes.sh "$VERSION" > "$RUNNER_TEMP/release-notes.md"
 
       - uses: Lazco-Corporation/ci-actions/infisical-fetch@v1
         with:
@@ -153,8 +278,8 @@ jobs:
         uses: Lazco-Corporation/ci-actions/npm-publish@v1
         with:
           token: ${{ env.NPM_TOKEN }}
-          expected-version: ${{ steps.version.outputs.version }}
-          dist-tag: ${{ steps.version.outputs.dist-tag }}
+          expected-version: ${{ needs.build.outputs.version }}
+          dist-tag: ${{ needs.build.outputs.dist-tag }}
           package-manager: npm
           dry-run: ${{ github.event_name == 'workflow_dispatch' }}
 
@@ -189,7 +314,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-          DIST_TAG: ${{ steps.version.outputs.dist-tag }}
+          DIST_TAG: ${{ needs.build.outputs.dist-tag }}
         run: |
           set -euo pipefail
           assets=(build/binaries/*.tar.gz build/binaries/*.zip build/binaries/SHA256SUMS)

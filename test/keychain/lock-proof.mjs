@@ -10,6 +10,12 @@
  *   node test/keychain/lock-proof.mjs build/binaries/darwin-arm64/lazco
  *   node test/keychain/lock-proof.mjs node dist/cli.js
  *
+ * PROOF_UPGRADED_COMMAND names a second `lazco` that stands for the next
+ * version. It then proves an upgrade instead of the lock: the first one signs
+ * in, the second one refreshes and so rewrites the keychain entry, and the
+ * first one still reads it. On macOS a build that may not read the entry waits
+ * for a password dialog, so the run ends at its timeout and the proof fails.
+ *
  * PROOF_PROFILE names the profile, `lock-proof` by default. Plain
  * JavaScript, so it runs on a bare Node 22 next to the npm package.
  */
@@ -168,6 +174,8 @@ delete env.LAZCO_PROFILE;
 const shell = process.platform === "win32" && !/\.exe$/i.test(command);
 const lazco = (args) =>
   run(command, [...commandArguments, ...args, "--profile", profile], { env, shell });
+const upgradedCommand = process.env.PROOF_UPGRADED_COMMAND;
+const upgraded = (args) => run(upgradedCommand, [...args, "--profile", profile], { env });
 
 let signedIn = false;
 try {
@@ -178,7 +186,9 @@ try {
   signedIn = true;
   console.log(`login: ${login.stdout.trim()}`);
 
-  const [first, second] = await Promise.all([lazco(["auth", "status"]), lazco(["auth", "status"])]);
+  const [first, second] = upgradedCommand
+    ? [await upgraded(["auth", "status"]), await lazco(["auth", "status"])]
+    : await Promise.all([lazco(["auth", "status"]), lazco(["auth", "status"])]);
   for (const [name, result] of [
     ["first", first],
     ["second", second],
@@ -206,7 +216,8 @@ try {
       }
     }
   }
-  console.log(`lock proof: PASS on ${process.platform}-${process.arch} with ${command}`);
+  const upgrade = upgradedCommand ? `, upgraded to ${upgradedCommand}` : "";
+  console.log(`lock proof: PASS on ${process.platform}-${process.arch} with ${command}${upgrade}`);
 } finally {
   // A proof that failed after login leaves its keychain entry, which logout removes.
   if (signedIn) {

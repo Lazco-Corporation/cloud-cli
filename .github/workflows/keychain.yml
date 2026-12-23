@@ -16,6 +16,7 @@ on:
       - "src/core/request/client.ts"
       - "scripts/build-binaries.sh"
       - "scripts/install-rcodesign.sh"
+      - "scripts/macos-entitlements.plist"
       - "test/keychain/**"
       - "package.json"
       - "bun.lock"
