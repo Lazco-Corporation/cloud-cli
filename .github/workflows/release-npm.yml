@@ -180,7 +180,7 @@ jobs:
           retention-days: 3
 
   verify-macos:
-    name: Verify on macOS (${{ matrix.target }})
+    name: Verify on ${{ matrix.runner }} (${{ matrix.target }})
     needs: build
     strategy:
       fail-fast: false
@@ -189,6 +189,10 @@ jobs:
           - runner: macos-15
             target: darwin-arm64
           - runner: macos-15-intel
+            target: darwin-x64
+          - runner: macos-26
+            target: darwin-arm64
+          - runner: macos-26-intel
             target: darwin-x64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15

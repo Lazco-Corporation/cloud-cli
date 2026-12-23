@@ -70,7 +70,9 @@ keyring_package() {
 # "Always Allow" on a keychain entry to the team, so it survives an upgrade. An
 # ad-hoc signature ties it to one build, and every other build asks again.
 # Any other build gets an ad-hoc signature: rcodesign on Linux
-# (scripts/install-rcodesign.sh), codesign on macOS.
+# (scripts/install-rcodesign.sh), codesign on macOS. It gets the hardened
+# runtime and the entitlements of a release too, so keychain.yml proves on every
+# branch that the program runs under them.
 MACOS_IDENTIFIER="tw.lazco.cli"
 MACOS_ENTITLEMENTS="scripts/macos-entitlements.plist"
 MACOS_SIGNING_PEM_FILE="${MACOS_SIGNING_PEM_FILE:-}"
@@ -87,16 +89,20 @@ sign_tool() {
   fi
 }
 
-# sign_developer_id <binary> [rcodesign option...]
-sign_developer_id() {
+# rcodesign_binary <binary> [rcodesign option...]
+rcodesign_binary() {
   local binary="$1"
   shift
   rcodesign sign \
-    --pem-file "$MACOS_SIGNING_PEM_FILE" \
     --binary-identifier "$MACOS_IDENTIFIER" \
     --code-signature-flags runtime \
     --entitlements-xml-file "$MACOS_ENTITLEMENTS" \
     "$@" "$binary" >/dev/null
+}
+
+# sign_developer_id <binary> [rcodesign option...]
+sign_developer_id() {
+  rcodesign_binary "$@" --pem-file "$MACOS_SIGNING_PEM_FILE"
 }
 
 sign_adhoc() {
@@ -104,11 +110,11 @@ sign_adhoc() {
     rcodesign)
       # rcodesign's own verify is documented as unreliable, so keychain.yml
       # checks each macOS binary with Apple's codesign on a macOS runner.
-      rcodesign sign --binary-identifier "$MACOS_IDENTIFIER" "$1" >/dev/null
+      rcodesign_binary "$1"
       ;;
     codesign)
-      codesign --force --sign - --identifier "$MACOS_IDENTIFIER" "$1" 2>/dev/null
-      codesign --verify "$1"
+      codesign --force --sign - --identifier "$MACOS_IDENTIFIER" --options runtime \
+        --entitlements "$MACOS_ENTITLEMENTS" "$1" 2>/dev/null && codesign --verify "$1"
       ;;
   esac
 }
