@@ -249,6 +249,13 @@ do_install() {
   local tmp checksum previous_version=""
 
   platform="$(detect_platform)"
+  # The Linux binaries need glibc. On musl they do not start, and the shell only
+  # says "not found".
+  if [[ "$platform" == linux-* ]] && (ldd --version 2>&1 || true) | grep -qi musl; then
+    emit_error "CLI_INVALID_INPUT" \
+      "The Linux binary needs glibc, and this system uses musl, as Alpine does. Use the npm package on Node.js 22 or later: npm install --global @lazco/cli" \
+      "{\"platform\":\"$platform\",\"libc\":\"musl\"}"
+  fi
   bin_in_archive="$(binary_filename_for "$platform")"
   archive_ext="$(archive_ext_for "$platform")"
 
@@ -317,11 +324,17 @@ do_install() {
     emit_error "CLI_BAD_RESPONSE" "Binary $bin_in_archive missing from archive"
   fi
 
-  if ! cp "$tmp/$bin_in_archive" "$target_path" 2>/dev/null; then
+  # Put the new file beside the old one and rename it over. Writing into the old
+  # file keeps its inode, and macOS then kills the new program on its first run,
+  # because it still holds the old signature for that inode.
+  local staged_path="$target_path.new.$$"
+  if ! cp "$tmp/$bin_in_archive" "$staged_path" 2>/dev/null ||
+    ! chmod 755 "$staged_path" 2>/dev/null ||
+    ! mv -f "$staged_path" "$target_path" 2>/dev/null; then
+    rm -f "$staged_path" 2>/dev/null || true
     emit_error "CLI_INTERNAL" "Cannot write to $target_path" \
       "{\"path\":$(json_str "$target_path")}"
   fi
-  chmod 755 "$target_path" 2>/dev/null || true
 
   emit_install_result "$action" "$version" "$target_path" "$platform" "$previous_version" 0
 }
