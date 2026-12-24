@@ -1,6 +1,6 @@
 {
   "name": "@lazco/cli",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Lazco Cloud CLI and local MCP server",
   "type": "module",
   "license": "MIT",
