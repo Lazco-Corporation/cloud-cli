@@ -14,9 +14,10 @@
 # with the publish token, and npm-publish with `dry-run`. It signs and
 # notarizes the macOS binaries like a release does.
 #
-# Three jobs in a row, so nothing is published before macOS accepts the
-# binaries: `build` signs and notarizes them, `verify-macos` checks them on
-# Apple's own tools and runs them, and `publish` releases those same files.
+# `check` runs the tests in a job that can read no secret. `build` signs and
+# notarizes the macOS binaries, and runs no code of a dependency. `verify-macos`
+# checks them with Apple's own tools and runs them, and `verify-linux` starts the
+# linux-x64 one. Only then does `publish` release those same files.
 #
 # ── SHARED ACTIONS (ci-actions) ────────────────────────────────────────────
 # require-tag-on-main, infisical-fetch and npm-publish come from
@@ -76,9 +77,30 @@ jobs:
           ref-name: ${{ github.ref_name }}
           token: ${{ github.token }}
 
+  check:
+    name: Check and test
+    needs: guard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      - run: bun run type-check
+      - run: bun run test:unit
+      - run: bun run build
+      - name: Run the built package on Node 22
+        run: node dist/cli.js --version
+
   build:
     name: Build, sign and notarize
-    needs: guard
+    needs: check
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -126,12 +148,7 @@ jobs:
 
       # Every target's native keychain package, so each binary embeds its own.
       - run: bun install --frozen-lockfile --os='*' --cpu='*'
-      - run: bun run check
-      - run: bun run type-check
-      - run: bun run test:unit
       - run: bun run build
-      - name: Run the built package on Node 22
-        run: node dist/cli.js --version
 
       - name: Install rcodesign for the macOS signatures
         run: |
@@ -150,6 +167,8 @@ jobs:
           REQUIRE_MACOS_SIGNING: "true"
         run: |
           set -euo pipefail
+          # infisical-fetch exports to every later step, and none of them needs the keys.
+          { echo "MACOS_SIGNING_PEM_BASE64="; echo "MACOS_NOTARY_KEY_BASE64="; } >> "$GITHUB_ENV"
           keys="$(mktemp -d)"
           trap 'rm -rf "$keys"' EXIT
           base64 --decode <<< "$MACOS_SIGNING_PEM_BASE64" > "$keys/signing.pem"
@@ -157,8 +176,6 @@ jobs:
           export MACOS_SIGNING_PEM_FILE="$keys/signing.pem" MACOS_NOTARY_KEY_FILE="$keys/notary.json"
           unset MACOS_SIGNING_PEM_BASE64 MACOS_NOTARY_KEY_BASE64
           bun run build:binaries
-      - name: Start the linux-x64 binary once
-        run: build/binaries/linux-x64/lazco --version
 
       - name: Keep the files to publish
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -226,7 +243,7 @@ jobs:
             codesign --verify --strict --verbose -R="$team" "$binary"
           done
           codesign --verify --strict --check-notarization -R="notarized" --verbose released/lazco
-          released/lazco --version
+          test "$(released/lazco --version)" = "$VERSION"
       - name: Prove the keychain, the refresh lock and an upgrade
         env:
           TARGET: ${{ matrix.target }}
@@ -238,9 +255,29 @@ jobs:
             node test/keychain/lock-proof.mjs released/lazco || failed=1
           exit "$failed"
 
+  verify-linux:
+    name: Start the linux-x64 binary
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: release-files
+      - env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          test -s release-files/dist/cli.js
+          cd release-files/build/binaries
+          sha256sum -c SHA256SUMS
+          tar -xzf "lazco-v$VERSION-linux-x64.tar.gz"
+          test "$(./lazco --version)" = "$VERSION"
+
   publish:
     name: Publish
-    needs: [build, verify-macos]
+    needs: [build, verify-macos, verify-linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

@@ -185,6 +185,10 @@ try {
   }
   signedIn = true;
   console.log(`login: ${login.stdout.trim()}`);
+  // Both builds can always read the config file, so an upgrade proof needs the keychain.
+  if (upgradedCommand && JSON.parse(login.stdout).store !== "keychain") {
+    fail(`the upgrade proof needs the keychain: ${login.stderr.trim()}`);
+  }
 
   const [first, second] = upgradedCommand
     ? [await upgraded(["auth", "status"]), await lazco(["auth", "status"])]

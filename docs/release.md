@@ -30,9 +30,11 @@ Never edit the version in `package.json` by hand.
 | Job | Does |
 |---|---|
 | `guard` | `ci-actions/require-tag-on-main@v1`: refuses a tag whose commit `main` does not hold. A manual run with `dry-run` false is refused here |
-| `build` | Checks that `CHANGELOG.md` has the notes, runs the checks, builds the npm package and the five binaries, and signs and notarizes the macOS ones with the keys of Infisical `lazco-cloud-cli` `prod` `/macos-signing`. It fails without those keys |
+| `check` | Runs the checks and the unit tests, and starts the built package on Node 22. It can read no secret |
+| `build` | Checks that `CHANGELOG.md` has the notes, builds the npm package and the five binaries, and signs and notarizes the macOS ones with the keys of Infisical `lazco-cloud-cli` `prod` `/macos-signing`. It fails without those keys |
 | `verify-macos` | On every macOS version GitHub has a runner for, on Apple silicon and Intel, takes the binary out of the archive, checks its signature, team, identifier and notarization with Apple's `codesign`, and proves the keychain, the refresh lock and an upgrade to another signed build |
-| `publish` | Takes the files that `verify-macos` checked, reads `NPM_TOKEN` from Infisical `lazco-cloud-cli` `prod` `/ci`, publishes with `ci-actions/npm-publish@v1` with provenance, and creates the GitHub release with the archives and `SHA256SUMS`. A rerun of a tag that npm already has still creates the release, and replaces a draft that a cancelled run left. A published release is never changed |
+| `verify-linux` | Checks `SHA256SUMS` and starts the linux-x64 binary |
+| `publish` | Takes the files that the two jobs before it checked, reads `NPM_TOKEN` from Infisical `lazco-cloud-cli` `prod` `/ci`, publishes with `ci-actions/npm-publish@v1` with provenance, and creates the GitHub release with the archives and `SHA256SUMS`. A rerun of a tag that npm already has still creates the release, and replaces a draft that a cancelled run left. A published release is never changed |
 
 A version with a `-` goes to the `next` dist-tag and is marked a prerelease. Every other version goes to `latest`.
 Every job runs on `ubuntu-24.04`, except `verify-macos`.
