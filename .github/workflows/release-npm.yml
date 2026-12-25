@@ -248,7 +248,13 @@ jobs:
             codesign --display --verbose=4 "$binary"
             codesign --verify --strict --verbose -R="$team" "$binary"
           done
-          codesign --verify --strict --check-notarization -R="notarized" --verbose released/lazco
+          # macOS looks the ticket up online, and one failed lookup reads like a
+          # binary that was never notarized. So ask again before giving up.
+          for try in 1 2 3 4 5 6; do
+            codesign --verify --strict --check-notarization -R="notarized" --verbose released/lazco && break
+            [ "$try" -lt 6 ] || { echo "::error::Apple's ticket for released/lazco was not found"; exit 1; }
+            sleep 20
+          done
           test "$(released/lazco --version)" = "$VERSION"
       - name: Prove the keychain, the refresh lock and an upgrade
         env:
