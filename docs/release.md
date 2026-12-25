@@ -38,7 +38,10 @@ Never edit the version in `package.json` by hand.
 
 A version with a `-` goes to the `next` dist-tag and is marked a prerelease. Every other version goes to `latest`.
 Every job runs on `ubuntu-24.04`, except `verify-macos`.
-No secret lives in GitHub: a job reads Infisical through OIDC with the identity of `vars.INFISICAL_CI_IDENTITY_ID`.
+No secret lives in GitHub: a job reads Infisical through OIDC, `build` with the identity of `vars.INFISICAL_CI_PROD_IDENTITY_ID` and `publish` with the one of `vars.INFISICAL_CI_IDENTITY_ID`.
+
+After `check` the run stops at `build` until a reviewer of the environment `production` approves it, on the page of the run or with `gh`.
+Approve only a run whose tag and commit you expect.
 
 ## Rehearse a release
 
@@ -47,9 +50,15 @@ gh workflow run release-npm.yml -R Lazco-Corporation/cloud-cli --ref main -f dry
 ```
 
 The dry run does everything but the publish and the GitHub release.
+It signs like a release does, so it waits for the same approval.
 It runs `npm whoami` with the publish token, runs `npm-publish` with `dry-run`, and keeps the archives, `SHA256SUMS` and the npm tarball as the artifact `release-dry-run` for 7 days.
 
 ## The macOS signing keys
+
+Only the `build` job of the release reaches these keys.
+It runs in the GitHub environment `production`, which takes `main` and `v*` tags only and waits for one of its reviewers.
+The Infisical identity `Cloud CLI GitHub Actions Prod` accepts that environment and nothing else, and reads this one path.
+The identity `cloud-cli-ci`, which any branch can use, must never get this path.
 
 Infisical `lazco-cloud-cli` `prod` `/macos-signing` holds two values:
 

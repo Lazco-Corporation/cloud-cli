@@ -31,7 +31,12 @@
 #   MACOS_NOTARY_KEY_BASE64    base64 of the App Store Connect API key, as the JSON of rcodesign
 #
 # The only GitHub-native config is the OIDC bootstrap:
-#   vars.INFISICAL_CI_IDENTITY_ID   Infisical machine-identity id
+#   vars.INFISICAL_CI_IDENTITY_ID        identity that reads /ci, from any branch
+#   vars.INFISICAL_CI_PROD_IDENTITY_ID   identity that reads /macos-signing, set on the
+#                                        environment `production` and bound to it
+#
+# `build` runs in the environment `production`, so it waits for a reviewer, in a
+# dry run too. No other job and no other branch can reach the signing keys.
 #
 # Every job runs on a GitHub-hosted runner: a publish and a cross-compile of
 # five small binaries need no heavy runner. Only `verify-macos` needs macOS.
@@ -101,6 +106,7 @@ jobs:
   build:
     name: Build, sign and notarize
     needs: check
+    environment: production
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -159,7 +165,7 @@ jobs:
           project-slug: lazco-cloud-cli
           env-slug: prod
           secret-path: /macos-signing
-          identity-id: ${{ vars.INFISICAL_CI_IDENTITY_ID }}
+          identity-id: ${{ vars.INFISICAL_CI_PROD_IDENTITY_ID }}
           required-keys: MACOS_SIGNING_PEM_BASE64,MACOS_NOTARY_KEY_BASE64
       - name: Build the five binaries, and sign and notarize the macOS ones
         env:
